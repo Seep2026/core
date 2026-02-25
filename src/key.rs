@@ -9,8 +9,11 @@ use base64::Engine as _;
 use deltachat_contact_tools::EmailAddress;
 use pgp::composed::Deserializable;
 pub use pgp::composed::{SignedPublicKey, SignedSecretKey};
+use pgp::packet::PacketTrait as _;
+use pgp::packet::{Notation, SignatureConfig, SignatureType, Subpacket, SubpacketData};
 use pgp::ser::Serialize;
-use pgp::types::KeyDetails;
+use pgp::types::{KeyDetails, KeyVersion};
+use rand_old::thread_rng;
 use tokio::runtime::Handle;
 
 use crate::context::Context;
@@ -114,10 +117,78 @@ pub trait DcKey: Serialize + Deserializable + Clone {
     fn is_private() -> bool;
 }
 
+/// Converts secret key to public key.
+pub(crate) async fn secret_key_to_public_key(
+    context: &Context,
+    mut signed_secret_key: SignedSecretKey,
+) -> Result<SignedPublicKey> {
+    info!(context, "Converting secret key to public key.");
+
+    // Regenerate user ID and sign it.
+    //
+    // TODO: for V6 keys we need to
+    // remove all user IDs and generate direct key signature instead.
+    if signed_secret_key.version() == KeyVersion::V4 {
+        let addr = context.get_primary_self_addr().await?;
+        let secondary_addrs = context.get_secondary_self_addrs().await?.join(",");
+        let user_id = format!("<{addr}>");
+
+        let mut rng = thread_rng();
+        let mut signature_config = SignatureConfig::from_key(
+            &mut rng,
+            &signed_secret_key.primary_key,
+            SignatureType::CertPositive,
+        )?;
+
+        let now = pgp::types::Timestamp::now();
+        let notation = Notation {
+            readable: true,
+            name: "relays@chatmail.at".into(),
+            value: secondary_addrs.into(),
+        };
+        signature_config.hashed_subpackets = vec![
+            Subpacket::regular(SubpacketData::SignatureCreationTime(now))?,
+            Subpacket::regular(SubpacketData::IssuerFingerprint(
+                signed_secret_key.fingerprint(),
+            ))?,
+            //Subpacket::regular(SubpacketData::KeyFlags(TODO))
+            //Subpacket::regular(SubpacketData::Features(TODO))
+            //Subpacket::regular(SubpacketData::PreferredSymmetricALgorithms(TODO)
+            //Subpacket::regular(SubpacketData::PreferredHashAlgorithms(TODO)
+            //Subpacket::regular(SubpacketData::PreferredCompressionAlgorithms(TODO)
+            //Subpacket::regular(SubpacketData::PreferredAeadAlgorithms(TODO)
+            Subpacket::regular(SubpacketData::IsPrimary(true))?,
+            Subpacket::regular(SubpacketData::Notation(notation))?,
+        ];
+        signature_config.unhashed_subpackets = vec![Subpacket::regular(
+            SubpacketData::IssuerKeyId(signed_secret_key.legacy_key_id()),
+        )?];
+
+        let user_id_packet =
+            pgp::packet::UserId::from_str(pgp::types::PacketHeaderVersion::New, &user_id)?;
+        let signature = signature_config.sign_certification(
+            &signed_secret_key.primary_key,
+            &signed_secret_key.primary_key.public_key(),
+            &pgp::types::Password::empty(),
+            user_id_packet.tag(),
+            &user_id_packet,
+        )?;
+        signed_secret_key.details.users = vec![user_id_packet.into_signed(signature)];
+    }
+
+    Ok(signed_secret_key.to_public_key())
+}
+
 /// Attempts to load own public key.
 ///
-/// Returns `None` if no key is generated yet.
+/// Returns `None` if no secret key is generated yet.
 pub(crate) async fn load_self_public_key_opt(context: &Context) -> Result<Option<SignedPublicKey>> {
+    let mut lock = context.self_public_key.lock().await;
+
+    if let Some(ref public_key) = *lock {
+        return Ok(Some(public_key.clone()));
+    }
+
     let Some(secret_key_bytes) = context
         .sql
         .query_row_optional(
@@ -135,7 +206,9 @@ pub(crate) async fn load_self_public_key_opt(context: &Context) -> Result<Option
         return Ok(None);
     };
     let signed_secret_key = SignedSecretKey::from_slice(&secret_key_bytes)?;
-    let signed_public_key = signed_secret_key.to_public_key();
+    let signed_public_key = secret_key_to_public_key(context, signed_secret_key).await?;
+    *lock = Some(signed_public_key.clone());
+
     Ok(Some(signed_public_key))
 }
 
@@ -146,8 +219,11 @@ pub(crate) async fn load_self_public_key(context: &Context) -> Result<SignedPubl
     match load_self_public_key_opt(context).await? {
         Some(public_key) => Ok(public_key),
         None => {
-            let signed_secret_key = generate_keypair(context).await?;
-            Ok(signed_secret_key.to_public_key())
+            generate_keypair(context).await?;
+            let public_key = load_self_public_key_opt(context)
+                .await?
+                .context("Secret key generated, but public key cannot be created")?;
+            Ok(public_key)
         }
     }
 }
@@ -287,7 +363,7 @@ impl DcKey for SignedSecretKey {
 async fn generate_keypair(context: &Context) -> Result<SignedSecretKey> {
     let addr = context.get_primary_self_addr().await?;
     let addr = EmailAddress::new(&addr)?;
-    let _guard = context.generating_key_mutex.lock().await;
+    let _public_key_guard = context.self_public_key.lock().await;
 
     // Check if the key appeared while we were waiting on the lock.
     match load_keypair(context).await? {
@@ -343,6 +419,12 @@ pub(crate) async fn store_self_keypair(
     context: &Context,
     signed_secret_key: &SignedSecretKey,
 ) -> Result<()> {
+    // This public key is stored in the database
+    // only for backwards compatibility.
+    //
+    // It should not be used e.g. in Autocrypt headers or vCards.
+    // Use `secret_key_to_public_key()` function instead,
+    // which adds relay list to the signature.
     let signed_public_key = signed_secret_key.to_public_key();
     let mut config_cache_lock = context.sql.config_cache.write().await;
     let new_key_id = context
