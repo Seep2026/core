@@ -124,6 +124,7 @@ pub(crate) async fn secret_key_to_public_key(
 ) -> Result<SignedPublicKey> {
     info!(context, "Converting secret key to public key.");
 
+    signed_secret_key.verify_bindings().context("Key is broken before user ID generation")?;
     // Regenerate user ID and sign it.
     //
     // TODO: for V6 keys we need to
@@ -175,6 +176,7 @@ pub(crate) async fn secret_key_to_public_key(
         )?;
         signed_secret_key.details.users = vec![user_id_packet.into_signed(signature)];
     }
+    signed_secret_key.verify_bindings().context("Key got broken after user ID generation")?;
 
     Ok(signed_secret_key.to_public_key())
 }
