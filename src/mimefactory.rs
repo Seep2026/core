@@ -274,10 +274,44 @@ impl MimeFactory {
                 .await?
                 .context("Can't send member addition/removal: missing key")?;
 
-            recipients.push(addr.clone());
+            let public_key = SignedPublicKey::from_slice(&public_key_bytes)?;
+
+            let mut relays: Vec<String> = Vec::new();
+
+            // TODO: select primary user ID with the most recent signature timestamp
+            for user_id in &public_key.details.users {
+                if !user_id.is_primary() {
+                    continue;
+                }
+
+                for signature in &user_id.signatures {
+                    // TODO: not clear if we need to check this manually,
+                    // this should be checked by `verify_bindings()` already while importing the
+                    // key.
+                    if signature
+                        .verify_certification(&public_key.primary_key, pgp::types::Tag::UserId, &user_id.id)
+                        .is_ok()
+                    {
+                        // Self-signature.
+                        for notation in signature.notations() {
+                            if notation.name == "relays@chatmail.at" {
+                                if let Ok(value) = str::from_utf8(&notation.value) {
+                                    relays = value.split(",").map(|s| s.to_string()).collect();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if relays.is_empty() {
+                recipients.push(addr.clone());
+            } else {
+                recipients.extend(relays);
+            }
             to.push((authname, addr.clone()));
 
-            let public_key = SignedPublicKey::from_slice(&public_key_bytes)?;
             encryption_pubkeys = Some(vec![(addr, public_key)]);
         } else {
             let email_to_remove = if msg.param.get_cmd() == SystemMessage::MemberRemovedFromGroup {
