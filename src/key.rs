@@ -131,7 +131,7 @@ pub(crate) async fn secret_key_to_public_key(
     // remove all user IDs and generate direct key signature instead.
     if signed_secret_key.version() == KeyVersion::V4 {
         let addr = context.get_primary_self_addr().await?;
-        let secondary_addrs = context.get_secondary_self_addrs().await?.join(",");
+        let all_addrs = context.get_all_self_addrs().await?.join(",");
         let user_id = format!("<{addr}>");
 
         let mut rng = thread_rng();
@@ -145,7 +145,7 @@ pub(crate) async fn secret_key_to_public_key(
         let notation = Notation {
             readable: true,
             name: "relays@chatmail.at".into(),
-            value: secondary_addrs.into(),
+            value: all_addrs.into(),
         };
         signature_config.hashed_subpackets = vec![
             Subpacket::regular(SubpacketData::SignatureCreationTime(now))?,
