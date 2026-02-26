@@ -392,6 +392,8 @@ impl MimeFactory {
                             if add_timestamp >= remove_timestamp {
                                 if !recipients_contain_addr(&to, &addr) {
                                     if id != ContactId::SELF {
+                                        // FIXME: should add all recipient addresses if specified in
+                                        // notation
                                         recipients.push(addr.clone());
                                     }
                                     if !undisclosed_recipients {
