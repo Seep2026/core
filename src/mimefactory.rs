@@ -215,16 +215,16 @@ fn addresses_from_public_key(public_key: &SignedPublicKey) -> Option<Vec<String>
             {
                 // Self-signature.
                 for notation in signature.notations() {
-                    if notation.name == "relays@chatmail.at" {
-                        if let Ok(value) = str::from_utf8(&notation.value) {
-                            return Some(value.split(",").map(|s| s.to_string()).collect());
-                        }
+                    if notation.name == "relays@chatmail.at"
+                        && let Ok(value) = str::from_utf8(&notation.value)
+                    {
+                        return Some(value.split(",").map(|s| s.to_string()).collect());
                     }
                 }
             }
         }
     }
-    return None;
+    None
 }
 
 impl MimeFactory {
