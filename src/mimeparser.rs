@@ -462,13 +462,19 @@ impl MimeMessage {
 
         let autocrypt_fingerprint = if let Some(autocrypt_header) = &autocrypt_header {
             let fingerprint = autocrypt_header.public_key.dc_fingerprint().hex();
+            // TODO: implement some certificate merging logic,
+            // at least compare the signature timestamps.
+            // We want the newest primary user ID signature
+            // and encryption subkey with the newest signature
+            // if they all don't expire.
             let inserted = context
                 .sql
                 .execute(
                     "INSERT INTO public_keys (fingerprint, public_key)
-                                 VALUES (?, ?)
-                                 ON CONFLICT (fingerprint)
-                                 DO NOTHING",
+                     VALUES (?, ?)
+                     ON CONFLICT (fingerprint)
+                     DO UPDATE SET public_key=excluded.public_key
+                        WHERE public_key!=excluded.public_key",
                     (&fingerprint, autocrypt_header.public_key.to_bytes()),
                 )
                 .await?;
