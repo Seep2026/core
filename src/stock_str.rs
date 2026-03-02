@@ -99,7 +99,7 @@ pub enum StockMessage {
     SavedMessages = 69,
 
     #[strum(props(
-        fallback = "Messages in this chat are generated locally by your Delta Chat app. \
+        fallback = "Messages in this chat are generated locally by your Seep app. \
                     Its makers use it to inform about app updates and problems during usage."
     ))]
     DeviceMessagesHint = 70,
@@ -131,7 +131,7 @@ pub enum StockMessage {
     ))]
     BadTimeMsgBody = 85,
 
-    #[strum(props(fallback = "⚠️ Your Delta Chat version might be outdated.\n\n\
+    #[strum(props(fallback = "⚠️ Your Seep version might be outdated.\n\n\
                     This may cause problems because your chat partners use newer versions - \
                     and you are missing the latest features 😳\n\
                     Please check https://get.delta.chat or your app store for updates."))]
@@ -359,7 +359,7 @@ pub enum StockMessage {
     #[strum(props(fallback = "Establishing connection, please wait…"))]
     SecurejoinWait = 190,
 
-    #[strum(props(fallback = "❤️ Seems you're enjoying Delta Chat!
+    #[strum(props(fallback = "❤️ Seems you're enjoying Seep!
 
 Please consider donating to help that Delta Chat stays free for everyone.
 
